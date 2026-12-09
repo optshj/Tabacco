@@ -1,49 +1,130 @@
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@import "tailwindcss";
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  --color-night: #0b0908;
+  --color-ink: #c9bfb3;
+  --color-ink-soft: #b9ab9c;
+  --color-ink-dim: #8f847a;
+  --color-ink-faint: #6f665e;
+  --color-paper-lit: #eadccb;
+  --color-ember: #ff9a5a;
+  --color-glow: #ffb27a;
+
+  --font-serif: var(--font-batang), "Nanum Myeongjo", serif;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-rise: rise 900ms var(--ease-out-expo) both;
+  --animate-breathe: rise 1.2s var(--ease-out-expo) both, breathe 3.4s ease-in-out 1.2s infinite;
+  --animate-flicker: flicker 0.11s steps(2) infinite alternate;
+
+  @keyframes rise {
+    from { opacity: 0; translate: 0 6px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @keyframes breathe {
+    50% { opacity: 0.45; }
+  }
+  @keyframes flicker {
+    from { transform: skewX(-2deg) scaleY(1); }
+    to { transform: skewX(2.5deg) scaleY(1.06); }
   }
 }
 
-html {
-  height: 100%;
-}
-
-html,
-body {
-  max-width: 100vw;
-  overflow-x: hidden;
-}
-
-body {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-* {
-  box-sizing: border-box;
-  padding: 0;
-  margin: 0;
-}
-
-a {
-  color: inherit;
-  text-decoration: none;
-}
-
-@media (prefers-color-scheme: dark) {
-  html {
+@layer base {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--color-night);
+    color: var(--color-ink);
     color-scheme: dark;
+    font-family: var(--font-serif);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Pieces driven by the rAF loop's --heat / --lit, or too gradient-heavy for utilities. */
+@layer components {
+  .stage {
+    background: radial-gradient(ellipse 70% 60% at 50% 42%, #16100c 0%, var(--color-night) 62%, #050404 100%);
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .cig {
+    --h: min(70svh, 118vw);
+    --heat: 0;
+    --lit: 0;
+    position: absolute;
+    /* keeps the tip just right of center at any aspect ratio */
+    left: calc(50% - var(--h) * 0.34);
+    bottom: calc(var(--h) * -0.14);
+    height: var(--h);
+    aspect-ratio: 100 / 610;
+    transform-origin: 50% 100%;
+    transform: rotate(20deg);
+    will-change: transform;
+  }
+
+  .ember-glow,
+  .room-glow {
+    position: absolute;
+    left: 50%;
+    top: 0.4%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    pointer-events: none;
+    translate: -50% -50%;
+  }
+
+  .ember-glow {
+    width: calc(var(--h) * 0.3);
+    background: radial-gradient(circle, rgb(255 150 70 / 0.75) 0%, rgb(255 90 25 / 0.28) 22%, rgb(255 70 20 / 0) 62%);
+    mix-blend-mode: screen;
+    opacity: calc(var(--lit) * (0.3 + var(--heat) * 0.7));
+    scale: calc(0.65 + var(--heat) * 0.55);
+  }
+
+  /* the ember faintly lights the room around it */
+  .room-glow {
+    width: calc(var(--h) * 1.9);
+    background: radial-gradient(circle, rgb(255 110 40 / 0.16) 0%, rgb(255 90 30 / 0.05) 35%, rgb(255 90 30 / 0) 65%);
+    opacity: calc(var(--lit) * (0.35 + var(--heat) * 0.65));
+  }
+
+  /* Lighter body and its flame share one rig; the rAF loop sets --wl, --flame,
+     --lean, --fsx/--fsy and the transform. viewBox (30, 2) is the nozzle. */
+  .lighter-rig {
+    --wl: 50px;
+    --flame: 0;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: var(--wl);
+    height: calc(var(--wl) * 220 / 60);
+    transform-origin: 50% calc(var(--wl) * 2 / 60);
+    pointer-events: none;
+  }
+
+  .lighter-flame {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% - var(--wl) * 2 / 60);
+    width: calc(var(--wl) * 0.75);
+    height: calc(var(--wl) * 2);
+    translate: -50% 0;
+    transform-origin: 50% 100%;
+    rotate: var(--lean, -8deg);
+    scale: var(--fsx, 1) var(--fsy, 1);
+    opacity: var(--flame);
+    mix-blend-mode: screen;
+    filter: blur(0.4px) drop-shadow(0 0 calc(var(--wl) * 0.3) rgb(255 140 50 / 0.7));
+  }
+
+  .warm-cast {
+    opacity: calc(var(--lit) * (0.35 + var(--heat) * 0.9));
   }
 }
