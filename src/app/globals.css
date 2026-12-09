@@ -16,7 +16,7 @@
 
   --animate-rise: rise 900ms var(--ease-out-expo) both;
   --animate-breathe: rise 1.2s var(--ease-out-expo) both, breathe 3.4s ease-in-out 1.2s infinite;
-  --animate-flicker: flicker 0.11s steps(2) infinite alternate;
+  --animate-flicker: flicker 0.17s ease-in-out infinite alternate;
 
   @keyframes rise {
     from { opacity: 0; translate: 0 6px; }
@@ -26,8 +26,8 @@
     50% { opacity: 0.45; }
   }
   @keyframes flicker {
-    from { transform: skewX(-2deg) scaleY(1); }
-    to { transform: skewX(2.5deg) scaleY(1.06); }
+    from { transform: scaleY(0.95) rotate(-1deg); }
+    to { transform: scaleY(1.05) rotate(1deg); }
   }
 }
 
@@ -58,6 +58,7 @@
     --h: min(70svh, 118vw);
     --heat: 0;
     --lit: 0;
+    --lf: 0; /* lighter flame light on the paper */
     position: absolute;
     /* keeps the tip just right of center at any aspect ratio */
     left: calc(50% - var(--h) * 0.34);
@@ -113,15 +114,14 @@
     position: absolute;
     left: 50%;
     bottom: calc(100% - var(--wl) * 2 / 60);
-    width: calc(var(--wl) * 0.75);
-    height: calc(var(--wl) * 2);
+    width: calc(var(--wl) * 1.1);
+    height: calc(var(--wl) * 2.5);
     translate: -50% 0;
     transform-origin: 50% 100%;
-    rotate: var(--lean, -8deg);
-    scale: var(--fsx, 1) var(--fsy, 1);
+    transform: skewX(var(--skew, 0deg)) scale(var(--fsx, 1), var(--fsy, 1));
     opacity: var(--flame);
     mix-blend-mode: screen;
-    filter: blur(0.4px) drop-shadow(0 0 calc(var(--wl) * 0.3) rgb(255 140 50 / 0.7));
+    filter: blur(0.5px) drop-shadow(0 0 calc(var(--wl) * 0.25) rgb(255 150 60 / 0.75)) drop-shadow(0 0 calc(var(--wl) * 0.7) rgb(255 120 40 / 0.35));
   }
 
   .warm-cast {

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import posthog from "posthog-js";
 import * as sound from "./sound";
 
 type Phase = "unlit" | "lighting" | "lit";
-type Kind = 0 | 1 | 2; // 0 = side-stream wisp from the tip, 1 = exhaled smoke, 2 = flint spark
+// 0 = side-stream wisp from the tip, 1 = exhaled smoke, 2 = flint spark
+type Kind = 0 | 1 | 2;
 type Particle = {
   x: number; y: number; vx: number; vy: number;
   r: number; gr: number; a: number; age: number; life: number; seed: number; kind: Kind;
@@ -20,14 +22,6 @@ const LIGHT_REDUCED = { rise: 250, spark: 250, catch: 250, pull: Infinity, flame
 const MIN_PUFF_MS = 300;
 const COUGH_MS = 4000;
 const MAX_PARTICLES = 1600;
-
-// Controls, links and the services panel never start an inhale.
-const NO_HOLD = "button, a, [popover]";
-
-const SERVICES = [
-  { name: "똑똑", desc: "교내 연구실 정보 사이트", href: "https://ttokttok.inuappcenter.kr" },
-  { name: "미리내", desc: "데스크톱 캘린더 위젯", href: "https://www.mirinae.today/" },
-];
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
@@ -84,12 +78,16 @@ export default function SmokeToy() {
     bursts: [] as Burst[],
     wispAcc: 0,
     sparked: false,
+    rig: null as null | { x: number; y: number }, // lighter position, frozen once the draw starts
     puffed: false,
-    onPuff: () => {},
+    puffCount: 0,
+    onPuff: (() => {}) as (heldMs: number, cough: boolean) => void,
   });
 
-  const countPuff = () => {
-    setPuffs((n) => n + 1);
+  const countPuff = (heldMs: number, cough: boolean) => {
+    const n = ++sim.current.puffCount;
+    posthog.capture("puff", { puff_number: n, held_ms: Math.round(heldMs), cough });
+    setPuffs(n);
     setNow(Date.now());
   };
 
@@ -135,7 +133,7 @@ export default function SmokeToy() {
       if (m.holding && held >= COUGH_MS) {
         m.holding = false;
         m.stopInhale();
-        m.onPuff();
+        m.onPuff(held, true);
         sound.cough();
         [0, 330, 620].forEach((d, i) => m.bursts.push({ at: t + d, n: [150, 90, 60][i], amount: 1, cough: true }));
         if (!m.reduced) {
@@ -164,7 +162,7 @@ export default function SmokeToy() {
       const k = (rate: number) => 1 - Math.exp(-rate * dt);
       m.lit += (litTarget - m.lit) * k(8);
       m.heat += (heatTarget - m.heat) * k(heatTarget > m.heat ? 5 : 1.4);
-      const inhaleTarget = m.holding ? 1 : pulling ? 0.55 : 0;
+      const inhaleTarget = m.holding ? 1 : pulling ? 0.4 : 0;
       m.inhale += (inhaleTarget - m.inhale) * k(inhaleTarget > m.inhale ? 2.6 : 4.5);
 
       const cig = cigRef.current!;
@@ -172,6 +170,7 @@ export default function SmokeToy() {
       const ang = TILT + sway * (Math.sin(sec * 0.6) * 0.9 + Math.sin(sec * 1.7) * 0.25) - m.inhale * 3;
       const sx = sway * (Math.sin(sec * 0.45) * 4 + Math.sin(sec * 1.3) * 1.2);
       const sy = sway * Math.sin(sec * 0.8) * 3;
+      // inhale: the cigarette comes toward the mouth (down along its axis) and grows
       cig.style.transform = `rotate(${ang}deg) translate(${sx}px, calc(${sy}px + ${m.inhale * 15}%)) scale(${1 + m.inhale * 0.13})`;
       cig.style.setProperty("--heat", m.heat.toFixed(3));
       cig.style.setProperty("--lit", m.lit.toFixed(3));
@@ -185,10 +184,14 @@ export default function SmokeToy() {
         const wl = cig.offsetHeight * 0.085; // lighter width, sized to sit at the tip's depth
         const len = (wl * 220) / 60;
         const nozzle = (wl * 2) / 60;
-        const fh = wl * 2;
-        const x = tip.x - wl * 0.2; // nozzle sits just under the tip; the flame leans left into it
-        let y = tip.y + fh * 0.62;
-        let rot = -4;
+        const fh = wl * 2.4; // visible flame height
+        // Nozzle just below and right of the tip end (clear of the paper), so the tip sits in the
+        // flame's upper third; the flame is behind the paper and shows around the tip end. It tracks the tip while rising, then holds still so the draw
+        // brings the tip down into the flame.
+        if (!pulling && lt < L.pull) m.rig = { x: tip.x + wl * 0.12, y: tip.y + fh * 0.55 };
+        const x = m.rig!.x;
+        let y = m.rig!.y;
+        let rot = 3;
         let alpha = 1;
         const away = H - y + len + 40;
         if (m.reduced) {
@@ -200,24 +203,29 @@ export default function SmokeToy() {
           rot += (1 - up) * -6 + down * -10;
         }
         const flameOn = Math.min(clamp01((lt - L.catch) / 80), 1 - clamp01((lt - L.flameOut) / 120));
-        const draw = pulling ? clamp01((lt - L.pull) / 250) : 0;
         for (const el of [body, flame]) {
           el.style.setProperty("--wl", `${wl}px`);
           el.style.setProperty("--flame", flameOn.toFixed(3));
           el.style.transform = `translate(${x - wl / 2}px, ${y - nozzle}px) rotate(${rot}deg)`;
           el.style.opacity = alpha.toFixed(3);
         }
-        // the draw pulls the flame toward and into the tip
-        flame.style.setProperty("--lean", `${-8 - draw * 12}deg`);
-        flame.style.setProperty("--fsx", (1 - draw * 0.2).toFixed(3));
-        flame.style.setProperty("--fsy", (1 + draw * 0.3).toFixed(3));
+        cig.style.setProperty("--lf", flameOn.toFixed(3));
+        // The flame always bends toward the tip; when the tip comes down into it, it
+        // flattens and spreads against it instead of tilting as a rigid blade.
+        const dy = Math.max(y - tip.y, 1);
+        const reach = clamp01(dy / (fh * 0.55));
+        const fsy = 0.55 + 0.45 * reach;
+        flame.style.setProperty("--skew", `${(Math.atan2(x - (tip.x - wl * 0.05), dy) * 180) / Math.PI - rot}deg`);
+        flame.style.setProperty("--fsy", fsy.toFixed(3));
+        flame.style.setProperty("--fsx", (1 + (1 - fsy) * 0.9).toFixed(3));
 
         if (!m.sparked && lt >= L.spark) {
           m.sparked = true;
           sound.lighter();
           if (!m.reduced) {
-            const sx0 = x - wl * 0.18;
-            const sy0 = y + wl * 0.12;
+            // flint wheel: viewBox (19, 9) vs nozzle (30, 2)
+            const sx0 = x - (wl * 11) / 60;
+            const sy0 = y + (wl * 7) / 60;
             for (let i = 0; i < 3; i++) {
               emit({ kind: 2, x: sx0, y: sy0, vx: 0, vy: 0, r: wl * rand(0.35, 0.5), gr: 0, a: 0.5, life: 0.12 });
             }
@@ -254,6 +262,7 @@ export default function SmokeToy() {
         for (let i = 0; i < b.n; i++) {
           emit({
             kind: 1,
+            // from the mouth: bottom center of the screen
             x: W * 0.5 + rand(-0.1, 0.1) * W, y: H + rand(60, 150) * u,
             vx: rand(-1, 1) * (b.cough ? 340 : 120) * u,
             vy: -rand(140, 480) * (b.cough ? 1.2 : 0.55 + 0.45 * b.amount) * u,
@@ -318,6 +327,7 @@ export default function SmokeToy() {
     m.litAt = performance.now();
     setLitAt(Date.now());
     setPhase("lighting");
+    posthog.capture("cigarette_lit");
     sound.unlock(); // first user gesture: start audio now; the click itself plays at the spark
     setTimeout(() => {
       m.phase = "lit";
@@ -342,7 +352,7 @@ export default function SmokeToy() {
     m.stopInhale();
     const held = performance.now() - m.holdStart;
     if (held < MIN_PUFF_MS) return;
-    countPuff();
+    countPuff(held, false);
     const amount = clamp01((held - MIN_PUFF_MS) / 2700);
     sound.exhale(amount);
     // stream the exhale over ~0.5–1.7s, front-loaded
@@ -355,9 +365,33 @@ export default function SmokeToy() {
     }
   };
 
+  // One summary per visit, sent as the page goes away (beacon survives unload).
+  useEffect(() => {
+    const m = sim.current;
+    let sent = false;
+    const send = () => {
+      if (sent || m.phase === "unlit") return;
+      sent = true;
+      posthog.capture(
+        "session_end",
+        { puffs: m.puffCount, smoking_seconds: Math.round((performance.now() - m.litAt) / 1000) },
+        { transport: "sendBeacon" },
+      );
+    };
+    // Mobile often kills a backgrounded tab without pagehide, so going hidden counts as leaving.
+    // ponytail: sent once; puffs after returning to the tab aren't in the summary (the puff events still are).
+    const onVis = () => document.visibilityState === "hidden" && send();
+    addEventListener("pagehide", send);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      removeEventListener("pagehide", send);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
   // Space bar works like a press, for keyboard users.
   useEffect(() => {
-    const isButton = (e: KeyboardEvent) => (e.target as HTMLElement)?.closest?.(NO_HOLD);
+    const isButton = (e: KeyboardEvent) => (e.target as HTMLElement)?.closest?.("button");
     const down = (e: KeyboardEvent) => {
       if (e.code !== "Space" || e.repeat || isButton(e)) return;
       e.preventDefault();
@@ -389,7 +423,7 @@ export default function SmokeToy() {
       data-phase={phase}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if ((e.target as HTMLElement).closest(NO_HOLD)) return;
+        if ((e.target as HTMLElement).closest("button")) return;
         if (startHold(e.pointerId)) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerUp={(e) => endHold(e.pointerId)}
@@ -397,10 +431,18 @@ export default function SmokeToy() {
       onLostPointerCapture={(e) => endHold(e.pointerId)}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {/* lighter and flame sit behind the cigarette: the flame wraps the tip from behind */}
       {phase === "lighting" && (
-        <div ref={lighterRef} className="lighter-rig" aria-hidden="true">
-          <Lighter />
-        </div>
+        <>
+          <div ref={lighterRef} className="lighter-rig" aria-hidden="true">
+            <Lighter />
+          </div>
+          <div ref={flameRef} className="lighter-rig" aria-hidden="true">
+            <div className="lighter-flame">
+              <Flame />
+            </div>
+          </div>
+        </>
       )}
 
       <div ref={cigRef} className="cig" aria-hidden="true">
@@ -410,23 +452,23 @@ export default function SmokeToy() {
         <span ref={tipRef} className="absolute top-[0.4%] left-1/2 size-0" />
       </div>
 
-      {phase === "lighting" && (
-        <div ref={flameRef} className="lighter-rig" aria-hidden="true">
-          <div className="lighter-flame">
-            <Flame />
-          </div>
-        </div>
-      )}
-
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 size-full" aria-hidden="true" />
 
       <div className="pointer-events-none absolute inset-x-0 top-[20svh] flex justify-center px-6">
         {phase === "unlit" && (
           <button type="button" className="pointer-events-auto animate-rise cursor-pointer touch-manipulation rounded-full border border-[rgb(255_150_90/0.32)] bg-[rgb(255_120_50/0.05)] px-[1.7em] py-[0.85em] text-[1.0625rem] tracking-[0.02em] text-paper-lit transition-[background-color,border-color,scale] duration-200 ease-out hover:border-[rgb(255_150_90/0.6)] hover:bg-[rgb(255_120_50/0.1)] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ember active:scale-97 motion-reduce:animate-none" onClick={light}>
-            🔥 불 붙이기
+            불 붙이기
           </button>
         )}
-        {phase === "lit" && puffs === 0 && <p className="animate-breathe text-[clamp(1rem,2.2vw,1.125rem)] tracking-[0.06em] text-ink-soft motion-reduce:animate-none">꾹 눌러서 한 모금</p>}
+        {phase === "lit" && puffs === 0 && (
+          <div className="flex flex-col items-center gap-2.5">
+            <p className="animate-breathe text-[clamp(1rem,2.2vw,1.125rem)] tracking-[0.06em] text-ink-soft motion-reduce:animate-none">꾹 눌러서 한 모금</p>
+            {/* keyboard hint only where a fine hover pointer suggests a keyboard */}
+            <p className="hidden animate-rise text-[0.8125rem] tracking-[0.03em] text-ink-dim motion-reduce:animate-none [@media(hover:hover)_and_(pointer:fine)]:block">
+              <kbd className="mr-px rounded-[5px] border border-ink-dim/45 px-1.5 py-px font-serif text-[0.75rem] shadow-[0_1px_0_rgb(143_132_122/0.35)]">스페이스바</kbd>를 꾹 눌러도 돼요
+            </p>
+          </div>
+        )}
       </div>
 
       {puffs > 0 && (
@@ -434,8 +476,6 @@ export default function SmokeToy() {
           {puffs}모금 <span aria-hidden="true">·</span> {formatTime(Math.max(0, now - litAt))}
         </p>
       )}
-
-      <OtherServices isHolding={() => sim.current.holding} />
 
       <button
         type="button"
@@ -460,53 +500,6 @@ export default function SmokeToy() {
         </svg>
       </button>
     </div>
-  );
-}
-
-// Bottom-right corner: the cigarette and filter sit bottom-left/center at every aspect ratio.
-// Native popover gives outside-click and Esc dismissal; links open in a new tab so the session survives.
-function OtherServices({ isHolding }: { isHolding: () => boolean }) {
-  return (
-    <>
-      <button
-        type="button"
-        popoverTarget="other-services"
-        onClick={(e) => {
-          if (isHolding()) e.preventDefault(); // no opening mid-drag
-        }}
-        className="absolute right-[max(10px,env(safe-area-inset-right))] bottom-[max(10px,env(safe-area-inset-bottom))] z-10 min-h-11 cursor-pointer touch-manipulation rounded-full px-3 text-[0.8125rem] tracking-[0.02em] text-paper-lit/70 underline decoration-paper-lit/25 underline-offset-4 [text-shadow:0_0_2px_rgb(0_0_0/0.7),0_1px_12px_rgb(0_0_0/0.9)] transition-colors duration-200 ease-out hover:text-paper-lit hover:decoration-paper-lit/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember md:text-[0.875rem]"
-      >
-        개발자가 만든 다른 서비스 구경하기
-      </button>
-      <div
-        id="other-services"
-        popover="auto"
-        className="fixed inset-auto right-[max(10px,env(safe-area-inset-right))] bottom-[calc(max(10px,env(safe-area-inset-bottom))+3rem)] m-0 w-64 max-w-[calc(100vw-20px)] rounded-xl border border-white/8 bg-[rgb(18_13_10/0.94)] p-1.5 text-left text-paper-lit shadow-[0_12px_40px_rgb(0_0_0/0.6)] select-text"
-      >
-        <ul>
-          {SERVICES.map((s) => (
-            <li key={s.href}>
-              <a
-                href={s.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-11 items-start justify-between gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150 hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember"
-              >
-                <span>
-                  <span className="block text-[0.9375rem]">{s.name}</span>
-                  <span className="mt-0.5 block text-[0.8125rem] text-ink-dim">{s.desc}</span>
-                </span>
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="mt-1 shrink-0 text-ink-dim" aria-hidden="true">
-                  <path d="M7 7h10v10" />
-                  <path d="M7 17 17 7" />
-                </svg>
-                <span className="sr-only">(새 탭)</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </>
   );
 }
 
@@ -562,6 +555,10 @@ function Cigarette() {
           <feTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="2" seed="4" />
           <feColorMatrix values="0 0 0 0 .62  0 0 0 0 .6  0 0 0 0 .58  3 0 0 0 -1.3" />
         </filter>
+        <radialGradient id="lighterCast">
+          <stop offset="0" stopColor="#ffb060" stopOpacity=".55" />
+          <stop offset="1" stopColor="#ff8a30" stopOpacity="0" />
+        </radialGradient>
         <clipPath id="filterClip">
           <path d="M8.5,420 Q50,412 91.5,420 L100,600 L0,600 Z" />
         </clipPath>
@@ -610,28 +607,38 @@ function Cigarette() {
       {/* light: cylinder shading, falloff toward the mouth, ember warmth */}
       <path d="M28,4 Q50,-6 72,4 L100,600 L0,600 Z" fill="url(#cyl)" />
       <path d="M28,4 Q50,-6 72,4 L100,600 L0,600 Z" fill="url(#depth)" />
+      <ellipse className="opacity-(--lf)" clipPath="url(#paperClip)" cx="66" cy="30" rx="34" ry="42" fill="url(#lighterCast)" />
       <path className="warm-cast" d="M28,4 Q50,-6 72,4 L100,600 L0,600 Z" fill="url(#warm)" />
     </svg>
   );
 }
 
+// Butane flame: soft teardrop, wide rounded base with a small blue core at the nozzle.
+// Base sits on the bottom edge of the box (xMidYMax) so it starts right at the nozzle.
 function Flame() {
   return (
-    <svg className="block size-full origin-bottom animate-flicker motion-reduce:animate-none" viewBox="0 0 40 90" aria-hidden="true">
+    <svg className="block size-full origin-bottom animate-flicker motion-reduce:animate-none" viewBox="0 0 40 90" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
       <defs>
-        <radialGradient id="flameOuter" cx=".5" cy=".72" r=".7">
-          <stop offset="0" stopColor="#ffd27a" />
-          <stop offset=".5" stopColor="#ff8a2a" stopOpacity=".85" />
+        <radialGradient id="flameOuter" cx=".5" cy=".78" r=".62" fx=".5" fy=".9">
+          <stop offset="0" stopColor="#ffe3a0" />
+          <stop offset=".45" stopColor="#ffa040" stopOpacity=".9" />
+          <stop offset=".8" stopColor="#ff6a1a" stopOpacity=".45" />
           <stop offset="1" stopColor="#ff4a10" stopOpacity="0" />
         </radialGradient>
-        <radialGradient id="flameCore" cx=".5" cy=".85" r=".6">
-          <stop offset="0" stopColor="#5a7dff" stopOpacity=".9" />
-          <stop offset=".35" stopColor="#fff6da" />
-          <stop offset="1" stopColor="#ffd27a" stopOpacity="0" />
+        <radialGradient id="flameBody" cx=".5" cy=".7" r=".55">
+          <stop offset="0" stopColor="#fff8e2" />
+          <stop offset=".55" stopColor="#ffd27a" stopOpacity=".85" />
+          <stop offset="1" stopColor="#ffb04a" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="flameBlue" cx=".5" cy=".7" r=".6">
+          <stop offset="0" stopColor="#7d9bff" stopOpacity=".95" />
+          <stop offset=".6" stopColor="#3a5bff" stopOpacity=".55" />
+          <stop offset="1" stopColor="#3a5bff" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <path d="M20 88 C6 80 4 60 12 44 C16 34 18 22 20 2 C24 22 30 34 32 46 C38 62 34 80 20 88Z" fill="url(#flameOuter)" />
-      <path d="M20 86 C12 80 11 66 16 56 C18 50 19 44 20 36 C22 44 24 50 26 58 C29 68 27 80 20 86Z" fill="url(#flameCore)" />
+      <path d="M20 90 C8 90 3 81 4.5 70 C6 58 13 42 20 4 C27 42 34 58 35.5 70 C37 81 32 90 20 90Z" fill="url(#flameOuter)" />
+      <path d="M20 86 C13 86 10.5 78 12 70 C13.5 62 17 52 20 32 C23 52 26.5 62 28 70 C29.5 78 27 86 20 86Z" fill="url(#flameBody)" />
+      <ellipse cx="20" cy="83" rx="5.5" ry="7" fill="url(#flameBlue)" />
     </svg>
   );
 }
@@ -672,7 +679,7 @@ function Lighter() {
       {/* steel hood with vents */}
       <path d="M7 42 V15 Q7 9 13 9 H47 Q53 9 53 15 V42 Z" fill="url(#lgChrome)" />
       <path d="M7 42 V15 Q7 9 13 9 H47 Q53 9 53 15 V42 Z" fill="url(#lgShade)" opacity=".5" />
-      <rect className="opacity-(--flame)" x="7" y="9" width="46" height="14" rx="5" fill="#ffb067" opacity=".35" />
+      <rect className="opacity-(--flame)" x="7" y="9" width="46" height="16" rx="5" fill="#ffb067" opacity=".28" />
       {[19, 25, 31].map((y) => (
         <rect key={y} x="36" y={y} width="12" height="2.6" rx="1.2" fill="#08080a" opacity=".75" />
       ))}
